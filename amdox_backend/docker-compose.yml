@@ -1,0 +1,99 @@
+version: '3.8'
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: password
+      MYSQL_DATABASE: amdox_db
+      MYSQL_USER: user
+      MYSQL_PASSWORD: password
+    volumes:
+      - ./mysql:/docker-entrypoint-initdb.d
+      - mysql_data:/var/lib/mysql
+    ports:
+      - "3307:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin" ,"ping", "-h", "localhost"]
+      timeout: 20s
+      retries: 10
+
+  redis:
+    image: redis:6-alpine
+    ports:
+      - "6379:6379"
+
+  face_service:
+    build: ./face_service
+    ports:
+      - "8001:8000"
+
+  text_service:
+    build: ./text_service
+    ports:
+      - "8002:8000"
+
+  speech_service:
+    build: ./speech_service
+    ports:
+      - "8003:8000"
+
+  stress_service:
+    build: ./stress_service
+    environment:
+      DATABASE_URL: mysql+pymysql://user:password@mysql/amdox_db
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "8004:8000"
+
+  task_service:
+    build: ./task_service
+    ports:
+      - "8005:8000"
+
+  api_gateway:
+    build: ./api_gateway
+    ports:
+      - "8080:8000"
+    environment:
+      FACE_SERVICE_URL: http://face_service:8000
+      TEXT_SERVICE_URL: http://text_service:8000
+      SPEECH_SERVICE_URL: http://speech_service:8000
+      STRESS_SERVICE_URL: http://stress_service:8000
+      TASK_SERVICE_URL: http://task_service:8000
+      DATABASE_URL: mysql+pymysql://user:password@mysql/amdox_db
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    depends_on:
+      - mysql
+      - redis
+      - face_service
+      - text_service
+      - speech_service
+      - stress_service
+      - task_service
+
+  celery_worker:
+    build: ./api_gateway
+    command: celery -A worker.celery_app worker --loglevel=info
+    environment:
+      DATABASE_URL: mysql+pymysql://user:password@mysql/amdox_db
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    depends_on:
+      - redis
+      - mysql
+
+  frontend:
+    build: ../frontend
+    ports:
+      - "8000:8000"
+    environment:
+      - VITE_API_URL=http://api_gateway:8000
+    depends_on:
+      - api_gateway
+
+volumes:
+  mysql_data:
